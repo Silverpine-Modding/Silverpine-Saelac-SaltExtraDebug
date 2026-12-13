@@ -85,12 +85,33 @@ internal sealed class DebugMenuPageLayout
 
 internal sealed class DebugMenuPageState
 {
-    private readonly Dictionary<string, int> _positions = new(StringComparer.Ordinal);
+    private sealed class ScreenState
+    {
+        internal string Query = "";
+        internal int FirstItem, UnfilteredFirstItem;
+    }
+    private readonly Dictionary<string, ScreenState> _screens = new(StringComparer.Ordinal);
     internal string Screen { get; private set; }
-    internal int FirstItem => Screen != null && _positions.TryGetValue(Screen, out int item) ? item : 0;
-    internal void Begin(string screen) => Screen = screen;
+    private ScreenState Current => Screen != null ? _screens[Screen] : null;
+    internal int FirstItem => Current?.FirstItem ?? 0;
+    internal string Query => Current?.Query ?? "";
+    internal void Begin(string screen)
+    {
+        Screen = screen;
+        if (screen != null && !_screens.ContainsKey(screen)) _screens.Add(screen, new ScreenState());
+    }
     internal void Save(int firstItem)
     {
-        if (Screen != null) _positions[Screen] = Math.Max(0, firstItem);
+        if (Current == null) return;
+        Current.FirstItem = Math.Max(0, firstItem);
+        if (Current.Query.Length == 0) Current.UnfilteredFirstItem = Current.FirstItem;
+    }
+    internal bool SetQuery(string query)
+    {
+        query = (query ?? "").Trim();
+        if (Current == null || Current.Query == query) return false;
+        Current.Query = query;
+        Current.FirstItem = query.Length == 0 ? Current.UnfilteredFirstItem : 0;
+        return true;
     }
 }

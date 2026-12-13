@@ -22,16 +22,25 @@ internal sealed class DebugMenuPages : MonoBehaviour
     private CanvasGroup _visibility;
     private float _originalAlpha;
     private bool _originalBlocks, _originalInteractable;
-    private bool _attached, _pending;
+    private bool _attached, _pending, _searchDirty;
     private int _drawFrame, _page;
     private Vector2 _lastSize;
     private Row[] _rows = Array.Empty<Row>();
+    private Row[] _matches = Array.Empty<Row>();
+    private string[] _searchLabels = Array.Empty<string>();
     private DebugMenuPageLayout _layout;
     private Button _previous, _next, _close;
     private TextMeshProUGUI _pageLabel;
+    private TMP_InputField _search;
+    private Button _clearSearch;
+    private TextMeshProUGUI _emptyLabel;
+    internal bool IsSearchFocused => _search != null && _search.isFocused;
 
     internal void Begin(string screen, GameObject contentRoot)
     {
+        // Release focus before changing screens; an old input must not modify
+        // the new screen's search during its disable/end-edit events.
+        if (_search != null) _search.DeactivateInputField();
         _state.Begin(screen);
         if (screen == null)
         {
@@ -47,10 +56,16 @@ internal sealed class DebugMenuPages : MonoBehaviour
         _pending = true;
         _drawFrame = Time.frameCount;
         _rows = Array.Empty<Row>();
+        _matches = Array.Empty<Row>();
+        _searchLabels = Array.Empty<string>();
         _layout = null;
         _panel.gameObject.SetActive(true);
         _previous.interactable = _next.interactable = false;
         _pageLabel.text = "";
+        _emptyLabel.gameObject.SetActive(false);
+        _search.SetTextWithoutNotify(_state.Query);
+        _clearSearch.interactable = _state.Query.Length > 0;
+        _searchDirty = false;
     }
 
     private void Attach(GameObject contentRoot)
@@ -94,6 +109,9 @@ internal sealed class DebugMenuPages : MonoBehaviour
         _pending = false;
         _layout = null;
         _rows = Array.Empty<Row>();
+        _matches = Array.Empty<Row>();
+        _searchLabels = Array.Empty<string>();
+        _searchDirty = false;
         if (!_attached) return;
         _originalContent.Restore(_content);
         _visibility.alpha = _originalAlpha;
@@ -117,7 +135,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
         if (nativeBackground != null) CopyImage(nativeBackground, background);
         else background.color = new Color(0.18f, 0.21f, 0.27f, 0.98f);
         _body = MakeRect("Pages", _panel);
-        Stretch(_body, new Vector2(14, 58), new Vector2(-14, -62));
+        Stretch(_body, new Vector2(14, 58), new Vector2(-14, -116));
         _body.gameObject.AddComponent<RectMask2D>();
 
         TextMeshProUGUI template = _content.GetComponentInChildren<TextMeshProUGUI>(true);
@@ -129,14 +147,81 @@ internal sealed class DebugMenuPages : MonoBehaviour
         title.rectTransform.anchorMin = new Vector2(0, 1);
         title.alignment = TextAlignmentOptions.MidlineLeft;
         title.fontSize = 28;
+        CreateSearchBar(template);
+        _emptyLabel = MakeText("SearchEmpty", _body, template, "No matching entries");
+        Stretch(_emptyLabel.rectTransform, new Vector2(16, 16), new Vector2(-16, -16));
+        _emptyLabel.gameObject.SetActive(false);
         _previous = MakeNavigation("Previous", _panel, template, () => ShowPage(_page - 1));
         Place(_previous.transform as RectTransform, new Vector2(0, 0), new Vector2(14, 10), new Vector2(150, 38));
         _next = MakeNavigation("Next", _panel, template, () => ShowPage(_page + 1));
         Place(_next.transform as RectTransform, new Vector2(1, 0), new Vector2(-14, 10), new Vector2(150, 38));
         _pageLabel = MakeText("PageNumber", _panel, template, "");
+        _pageLabel.enableAutoSizing = true;
+        _pageLabel.fontSizeMin = 14;
+        _pageLabel.fontSizeMax = 24;
         Stretch(_pageLabel.rectTransform, new Vector2(176, 10), new Vector2(-176, 48));
         _pageLabel.rectTransform.anchorMax = new Vector2(1, 0);
         RefreshCloseButton();
+    }
+
+    private void CreateSearchBar(TextMeshProUGUI template)
+    {
+        RectTransform root = MakeRect("Search", _panel);
+        root.gameObject.SetActive(false);
+        Stretch(root, new Vector2(14, -104), new Vector2(-112, -62));
+        root.anchorMin = new Vector2(0, 1);
+        Image background = root.gameObject.AddComponent<Image>();
+        Image native = Resources.Load<GameObject>("MiscPrefabs/ListUI/ListUIItemPrefab_Generic").GetComponent<Image>();
+        if (native != null) CopyImage(native, background);
+        background.color = new Color(0.36f, 0.40f, 0.50f, 1);
+        RectTransform viewport = MakeRect("TextArea", root);
+        Stretch(viewport, new Vector2(12, 5), new Vector2(-12, -5));
+        viewport.gameObject.AddComponent<RectMask2D>();
+        TextMeshProUGUI text = MakeText("Text", viewport, template, "");
+        Stretch(text.rectTransform, Vector2.zero, Vector2.zero);
+        text.alignment = TextAlignmentOptions.MidlineLeft;
+        text.enableWordWrapping = false;
+        text.richText = false;
+        TextMeshProUGUI placeholder = MakeText("Placeholder", viewport, template, "Search functions, NPCs, items...");
+        Stretch(placeholder.rectTransform, Vector2.zero, Vector2.zero);
+        placeholder.alignment = TextAlignmentOptions.MidlineLeft;
+        placeholder.enableWordWrapping = false;
+        placeholder.color = new Color(1, 1, 1, 0.55f);
+
+        // Fresh input component: no cloned dialogue submit/validation handlers.
+        _search = root.gameObject.AddComponent<TMP_InputField>();
+        _search.textViewport = viewport;
+        _search.textComponent = text;
+        _search.placeholder = placeholder;
+        _search.targetGraphic = background;
+        _search.contentType = TMP_InputField.ContentType.Standard;
+        _search.lineType = TMP_InputField.LineType.SingleLine;
+        _search.characterLimit = 128;
+        _search.richText = false;
+        _search.restoreOriginalTextOnEscape = false;
+        _search.customCaretColor = true;
+        _search.caretColor = Color.white;
+        _search.caretWidth = 2;
+        _search.selectionColor = new Color(0.35f, 0.6f, 1, 0.5f);
+        _search.onValueChanged.AddListener(SearchChanged);
+        _clearSearch = MakeNavigation("Clear", _panel, template, ClearSearch);
+        Place(_clearSearch.transform as RectTransform, Vector2.one, new Vector2(-14, -62), new Vector2(88, 42));
+        root.gameObject.SetActive(true);
+    }
+
+    private void SearchChanged(string query)
+    {
+        if (_state.Screen == null) return;
+        _clearSearch.interactable = !string.IsNullOrEmpty(query);
+        if (_state.SetQuery(query)) _searchDirty = true;
+    }
+
+    private void ClearSearch()
+    {
+        _search.SetTextWithoutNotify("");
+        SearchChanged("");
+        _search.Select();
+        _search.ActivateInputField();
     }
 
     internal void RefreshCloseButton()
@@ -186,10 +271,11 @@ internal sealed class DebugMenuPages : MonoBehaviour
             // Old native rows use Destroy, not DestroyImmediate. Waiting one
             // frame also includes appended cheat buttons from ShowDebugOptions.
             _rows = _content.Cast<Transform>().Select(child => new Row(child as RectTransform)).ToArray();
+            _searchLabels = _rows.Select(row => row.SearchText).ToArray();
             _pending = false;
             Reflow(size);
         }
-        else if (size != _lastSize) Reflow(size);
+        else if (_searchDirty || size != _lastSize) Reflow(size);
     }
 
     private Vector2 SizePanel()
@@ -211,9 +297,11 @@ internal sealed class DebugMenuPages : MonoBehaviour
     {
         if (size.x < 1 || size.y < 1) return;
         _lastSize = size;
+        _matches = DebugMenuSearch.FindMatches(_searchLabels, _state.Query).Select(index => _rows[index]).ToArray();
         _layout = DebugMenuPageLayout.Build(size.x, size.y,
-            _rows.Select(row => row.NaturalWidth).ToArray(), (i, width) => _rows[i].Measure(width));
+            _matches.Select(row => row.NaturalWidth).ToArray(), (i, width) => _matches[i].Measure(width));
         ShowPage(_layout.PageForItem(_state.FirstItem));
+        _searchDirty = false;
         _visibility.alpha = 1;
         _visibility.blocksRaycasts = _visibility.interactable = true;
     }
@@ -222,9 +310,12 @@ internal sealed class DebugMenuPages : MonoBehaviour
     {
         if (_layout == null) return;
         _page = Mathf.Clamp(page, 0, _layout.PageStarts.Count - 1);
+        // Hide old matches too. Only hiding the new filtered cells would leave
+        // stale buttons visible (and clickable) after the query changes.
+        foreach (Row row in _rows) row.Rect.gameObject.SetActive(false);
         foreach (DebugMenuPageLayout.Cell cell in _layout.Cells)
         {
-            Row row = _rows[cell.Item];
+            Row row = _matches[cell.Item];
             bool visible = cell.Page == _page;
             row.Rect.gameObject.SetActive(visible);
             if (visible) row.Apply(cell);
@@ -233,11 +324,17 @@ internal sealed class DebugMenuPages : MonoBehaviour
         _previous.interactable = _page > 0;
         _next.interactable = _page + 1 < _layout.PageStarts.Count;
         _pageLabel.text = $"Page {_page + 1} / {_layout.PageStarts.Count}";
+        if (_state.Query.Length > 0) _pageLabel.text += $"  |  {_matches.Length} / {_rows.Length} matches";
+        bool empty = _matches.Length == 0;
+        _emptyLabel.text = _state.Query.Length > 0 ? "No matching entries. Try another search or Clear." : "No entries available.";
+        _emptyLabel.gameObject.SetActive(empty);
+        if (empty) _pageLabel.text = "0 entries";
     }
 
     private sealed class Row
     {
         internal readonly RectTransform Rect;
+        internal readonly string SearchText;
         private readonly TextMeshProUGUI _name, _suffix;
         internal Row(RectTransform rect)
         {
@@ -245,6 +342,8 @@ internal sealed class DebugMenuPages : MonoBehaviour
             var texts = rect.GetComponentsInChildren<TextMeshProUGUI>(true);
             _name = texts.FirstOrDefault();
             _suffix = texts.Skip(1).FirstOrDefault();
+            SearchText = DebugMenuSearch.PlainText((_name != null ? _name.text : "")
+                + " " + (_suffix != null ? _suffix.text : ""));
             foreach (TextMeshProUGUI text in texts)
             {
                 text.enableAutoSizing = false;

@@ -1,3 +1,37 @@
+## SaltExtraDebug v0.28.1
+
+### Keep Modding Tools shortcuts out of debug searches
+
+- Ignore Modding Tools' Mods-tab shortcut (M by default, or its configured replacement) while the visible debug search field is focused. Typing M no longer opens the Mods tab over the debug menu.
+- Restore the original shortcut rules as soon as focus leaves the field. Escape, the X, menu actions, and ordinary typing are unchanged.
+- Integrate with Modding Tools only when present, using optional load ordering and a narrowly targeted permission check. No hard dependency, global key interception, or Modding Tools DLL replacement.
+
+### Validation
+
+Release build completed without warnings/errors. All 13 optional-integration
+checks passed against the installed Modding Tools assembly, including absence,
+real Harmony hook installation, focused-search veto, and focus-release pass-through.
+Existing search, layout, routing, input, targeting, and sign checks also passed.
+Actual keyboard focus and typing still need an in-game check.
+
+## SaltExtraDebug v0.28.0
+
+### Search every debug-list screen
+
+- Add a live search field and Clear button beneath the header on the main debug menu and every debug-list submenu, including NPC pickers, item lists, inspection lists, and the custom-item wizard.
+- Filter the complete list before pagination, using case-insensitive partial-word matching against names and suffixes. Multiple words match in any order; formatting tags do not produce false matches.
+- Keep searches and result-page positions separate for each screen. Changing the query starts at the first result; clearing it restores the previous unfiltered page. Nothing is saved to disk.
+- Show match counts and a no-results message. Keep the original row callbacks and hide all nonmatching entries, so filtered buttons still act on the correct NPC/item/function.
+- Keep world-input protection while typing and ignore non-Escape close-menu bindings while the input has focus. Preserve the inventory-style X and native layouts for unrelated menus.
+
+### Validation
+
+Release build completed without warnings/errors. All 49 focused search checks
+passed, covering matching, full-list pagination, action-index mapping, per-screen
+memory, clearing, input-key policy, and native TMP wiring. Existing geometry,
+menu-routing, input-protection, targeting, and sign checks also passed. Headless
+tests do not render Unity UI; actual typing and appearance still need an in-game check.
+
 ## SaltExtraDebug v0.27.1
 
 ### Free Build sign editing

@@ -13,11 +13,13 @@ using UnityEngine.UI;
 namespace SaltExtraDebug;
 
 [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+[BepInDependency("Saelac.Silverpine.ModdingTools", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency("renegadex.silverpine.moddingtools", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "salt.silverpine.extradebug";
     public const string PluginName = "Salt Extra Debug";
-    public const string PluginVersion = "0.27.1";
+    public const string PluginVersion = "0.28.1";
 
     internal static BepInEx.Logging.ManualLogSource Log;
 

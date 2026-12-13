@@ -20,12 +20,26 @@ its page after the list rebuilds. Resizing reflows the pages around the remember
 entry. Page positions are not saved to disk. Non-debug lists retain their original
 hierarchy, size, scrolling, and layout.
 
+Every debug-list screen also has a search bar. Click it and type to filter that
+screen's full list across all pages, including functions, NPCs, items, and
+inspection entries. Matching ignores capitalization, accepts partial words, and
+requires each space-separated word to appear in the visible name or suffix.
+Text formatting tags are ignored. Results retain their original action and order.
+Each screen remembers its own search and results page for the current UI session;
+changing the search starts at the first results page. Clear restores the previous
+unfiltered page. Empty searches show all entries, and no-results searches display
+a message. Searches are not written to configuration or saves.
+
 Debug lists are modal: world clicks, movement/hotkeys, and prefab placement input
 are blocked while the main menu or a debug submenu is open. An invisible backdrop
 intercepts clicks on UI underneath; the buttons, page controls, and X remain usable.
 The closing click (including its release) cannot activate an object behind the
-menu. Use X or the configured close-menu key to dismiss a list. These protections
-do not change the game's input-lock counter or block the selected debug action.
+menu. Use X or the configured close-menu key to dismiss a list. While the search
+field has focus, non-Escape close-menu keys are treated as typing instead. If
+Modding Tools is installed, its Mods-tab shortcut (M by default, including custom
+bindings) is also ignored until you leave the search field. Modding Tools remains
+optional; no separate framework update is needed. These protections do not change
+the game's input-lock counter or block the selected debug action.
 
 Target selection captures the clicked position before invoking the action, so
 instant deconstruction can still turn the player without reading a destroyed

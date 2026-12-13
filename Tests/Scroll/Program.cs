@@ -15,15 +15,17 @@ internal static class Program
     private static int checks;
     private static string capturedScreen;
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
             CheckState();
+            checks += SearchChecks.Run();
             CheckNativeRouting();
             checks += InputProtectionChecks.Run();
             checks += TargetingClickChecks.Run();
             checks += FreeBuildSignChecks.Run();
+            checks += ModToolsShortcutChecks.Run(args[0]);
             Console.WriteLine($"PASS: {checks} page-layout/input-state and native routing checks (Unity rendering/raycast behavior still needs in-game verification).");
             return 0;
         }

@@ -17,6 +17,10 @@ internal sealed class DebugMenuInput : MonoBehaviour
     private RectTransform _shield;
     private readonly Vector3[] _canvasCorners = new Vector3[4];
 
+    internal static bool IsSearchFocused() =>
+        _active != null && _active._debugScreen && _active.isActiveAndEnabled
+        && _active.GetComponent<DebugMenuPages>()?.IsSearchFocused == true;
+
     internal static bool BlocksWorldInput()
     {
         bool visible = _active != null && _active._debugScreen && _active.isActiveAndEnabled;
@@ -112,7 +116,9 @@ internal sealed class DebugMenuInput : MonoBehaviour
             return;
         // Submenus can always be dismissed without forwarding Escape to world
         // input. X and menu actions go through the same OnDisable protection.
-        if (SettingsUI.Instance != null && Input.GetKeyDown(SettingsUI.Instance.closeMenuKeyCode))
+        if (SettingsUI.Instance != null && Input.GetKeyDown(SettingsUI.Instance.closeMenuKeyCode)
+            && DebugMenuSearch.AllowCloseKey(IsSearchFocused(),
+                SettingsUI.Instance.closeMenuKeyCode == KeyCode.Escape))
             GetComponent<GenericListUI>().Close();
     }
 
