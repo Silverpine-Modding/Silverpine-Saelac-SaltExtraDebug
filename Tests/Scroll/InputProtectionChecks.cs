@@ -22,6 +22,7 @@ internal static class InputProtectionChecks
     private static void CheckState()
     {
         var state = new DebugMenuInputState();
+        Check(!state.NeedsMouseState, "Ordinary gameplay needs no mouse polling.");
         Check(!state.ShouldBlock(false, 1, 0, 0), "No menu: input is untouched.");
         Check(state.ShouldBlock(true, 2, 0, 0), "Visible main menu blocks world input.");
         Check(state.ShouldBlock(true, 3, 1, 1), "Left-click blocked in a menu.");
@@ -34,12 +35,14 @@ internal static class InputProtectionChecks
         Check(!state.ShouldBlock(false, 8, 1, 1), "A fresh click after closing works.");
 
         state.Closed(10, 1); // Programmatic close while a button remains held.
+        Check(state.NeedsMouseState, "Closing with a held button starts release tracking.");
         Check(state.ShouldBlock(false, 10, 1, 1), "Closing held press is consumed even on its down frame.");
         Check(state.ShouldBlock(false, 11, 1, 0), "Held closing press stays blocked next frame.");
         Check(state.ShouldBlock(false, 12, 1, 0), "Held press stays blocked for as long as needed.");
         Check(state.ShouldBlock(false, 13, 0, 0), "Held closing press's release is also consumed.");
         Check(state.ShouldBlock(false, 13, 0, 0), "Release protection is stable across multiple callers.");
         Check(!state.ShouldBlock(false, 14, 0, 0), "No sticky lock after release.");
+        Check(!state.NeedsMouseState, "Release ends mouse polling.");
 
         state.Closed(20, 3);
         Check(state.ShouldBlock(false, 21, 2, 0), "Releasing one button doesn't release another held button.");

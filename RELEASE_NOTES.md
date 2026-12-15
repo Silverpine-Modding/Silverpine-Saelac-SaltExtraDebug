@@ -1,3 +1,22 @@
+## SaltExtraDebug v0.29.0
+
+### Performance and reliability
+
+- Free Build now checks for missing tools only in the relevant interactions. It no longer inspects call stacks on unrelated inventory searches. Placement skips the fixed construction delay, and ready sites finish immediately without waiting for another turn.
+- Debug lists reuse label measurements and update only rows entering or leaving the visible page. Input protection does less polling when no mouse release is pending.
+- Property boundaries reuse unchanged plot data. Whole-tile view handles newly visible and loaded sprites without rescanning the entire scene twice a second.
+- The in-game log viewer drops the oldest entries when it passes 1,000, retaining the newest 900. Unity and BepInEx log files are unaffected.
+- Actions that need an active NPC conversation, dungeon exit, or shed seller explain what is missing and keep the menu open.
+- Loading a save restores its gold balance even with NoGoldDecrease enabled. Infinite Energy now also covers quiet resource changes.
+- Custom item icons respect the selected appearance without cloning a template on every read. Item creation, duplication, and NPC teleportation recheck their targets before applying changes.
+
+### Validation
+
+Release build passed without warnings or errors. Automated checks covered native
+Harmony patching, all 15 debug-list screens, optional Modding Tools integration,
+legacy item migration and cloning, and modeled camera, property, and routine
+behavior. Live Unity rendering, gameplay and frame rate were not tested.
+
 ## SaltExtraDebug v0.28.1
 
 ### Keep Modding Tools shortcuts out of debug searches

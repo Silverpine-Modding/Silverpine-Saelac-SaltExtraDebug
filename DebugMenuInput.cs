@@ -24,7 +24,9 @@ internal sealed class DebugMenuInput : MonoBehaviour
     internal static bool BlocksWorldInput()
     {
         bool visible = _active != null && _active._debugScreen && _active.isActiveAndEnabled;
-        return InputState.ShouldBlock(visible, Time.frameCount, MouseButtons(false), MouseButtons(true));
+        if (!visible && InputState.NeedsMouseState)
+            return InputState.ShouldBlock(false, Time.frameCount, MouseButtons(false), MouseButtons(true));
+        return InputState.ShouldBlock(visible, Time.frameCount, 0, 0);
     }
 
     private static int MouseButtons(bool pressed)
@@ -95,8 +97,10 @@ internal sealed class DebugMenuInput : MonoBehaviour
         canvasRect.GetWorldCorners(_canvasCorners);
         Vector3 lower = transform.InverseTransformPoint(_canvasCorners[0]);
         Vector3 upper = transform.InverseTransformPoint(_canvasCorners[2]);
-        _shield.localPosition = new Vector3((lower.x + upper.x) * 0.5f, (lower.y + upper.y) * 0.5f, 0f);
-        _shield.sizeDelta = new Vector2(Mathf.Abs(upper.x - lower.x), Mathf.Abs(upper.y - lower.y));
+        var position = new Vector3((lower.x + upper.x) * 0.5f, (lower.y + upper.y) * 0.5f, 0f);
+        var size = new Vector2(Mathf.Abs(upper.x - lower.x), Mathf.Abs(upper.y - lower.y));
+        if (_shield.localPosition != position) _shield.localPosition = position;
+        if (_shield.sizeDelta != size) _shield.sizeDelta = size;
     }
 
     private void Deactivate()

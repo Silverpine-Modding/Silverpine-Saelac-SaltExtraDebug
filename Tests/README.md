@@ -32,6 +32,22 @@ visibility scope, repeat toggles, save-load cleanup, camera-target changes,
 and replacement players. Actual rendering and Unity destroyed-object behavior
 still require the in-game smoke tests below.
 
+## Native menu and plugin checks
+
+From the game workspace root with Silverpine closed:
+
+```powershell
+& 'Plugin Development\SaltExtraDebug\Tests\Scroll\Run-Checks.ps1'
+```
+
+This runs the startup patch checks in the game's Mono runtime, followed by
+the menu, input, targeting, sign and shortcut suites. It checks native call
+sites for Free Build, context guards, log retention and visibility handling.
+Detouring SerializationManager.Load requires Unity's native resource loader;
+the suite checks that the target exists and the camera model tests the prefix.
+Text measurements are modeled, not rendered. The optional integration checks
+use the installed Modding Tools assembly.
+
 ## Native custom-item migration checks
 
 With the game closed, build and test against a backed-up legacy generator DLL:

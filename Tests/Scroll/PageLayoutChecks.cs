@@ -11,6 +11,7 @@ internal static class PageLayoutChecks
         CheckState();
         var empty = Build(1000, 500, Array.Empty<float>());
         Check(empty.Cells.Count == 0 && empty.PageStarts.Count == 1, "Empty list remains a valid page.");
+        Check(empty.EndOfPage(0) == 0, "No-results pages have an empty visible range.");
         var ordinary = Build(1300, 580, Enumerable.Repeat(280f, 51).ToArray());
         Check(ordinary.Columns == 3 && ordinary.PageStarts.Count >= 2, "Main menu uses columns and pages.");
         Check(Build(900, 600, new[] { 300f }).Columns == 2, "Two columns on medium windows.");
@@ -57,6 +58,8 @@ internal static class PageLayoutChecks
                 && cell.X + cell.Width <= width + .1f && cell.Y + cell.Height <= height + .1f,
                 "Every cell is within its page, with no scrollbar required.");
             Check(layout.PageForItem(i) == cell.Page, "Page lookup preserves an item's location after reflow.");
+            Check(layout.PageStarts[cell.Page] <= i && i < layout.EndOfPage(cell.Page),
+                "Visible page ranges contain exactly their own filtered rows.");
             if (i > 0) Check(cell.Page >= layout.Cells[i - 1].Page, "Pages are sequential.");
             foreach (var other in layout.Cells.Take(i).Where(c => c.Page == cell.Page))
                 Check(cell.X + .1f >= other.X + other.Width || other.X + .1f >= cell.X + cell.Width

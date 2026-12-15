@@ -160,7 +160,11 @@ public class FOVManager
     public void Initialize() { }
     public void SetDebug(bool state) { debug = state; Initialize(); }
 }
-public class CullInvisible : MonoBehaviour { public static void CheckAll() { } }
+public class CullInvisible : MonoBehaviour
+{
+    public static int Checks;
+    public static void CheckAll() => Checks++;
+}
 public static class SpriteExtensions
 {
     public static SpriteRenderer GetSpriteRendererExtended(this GameObject obj) => obj.GetComponent<SpriteRenderer>();

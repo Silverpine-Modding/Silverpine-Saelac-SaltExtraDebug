@@ -81,8 +81,18 @@ internal static class CameraTests
         var cull = new GameObject().AddComponent<CullInvisible>();
         var sprite = cull.gameObject.AddComponent<SpriteRenderer>();
         sprite.enabled = false;
-        Check(!(bool)Call(typeof(WholeTileVisibilityPatch), "Prefix", null, cull), "Overview bypasses sprite hiding.");
+        Check(!(bool)Call(typeof(WholeTileVisibilityPatch), "Prefix", null, sprite), "Overview bypasses sprite hiding.");
         Check(sprite.enabled, "Occluded sprite becomes visible.");
+        sprite.enabled = false;
+        Call(typeof(WholeTileSpawnVisibilityPatch), "Postfix", null, sprite);
+        Check(sprite.enabled, "New sprites appear without a full scene refresh.");
+        int refreshes = CullInvisible.Checks;
+        for (int frame = 0; frame < 120; frame++)
+        {
+            Time.unscaledTime += 0.1f;
+            Call(typeof(WorldTileOverview), "LateUpdate", camera.GetComponent<WorldTileOverview>());
+        }
+        Check(CullInvisible.Checks == refreshes, "Idle overview does not scan every renderer.");
 
         Player.Instance.transform.position = new Vector3(20, -8, 0);
         WorldTileOverview.StopActive();
@@ -95,7 +105,10 @@ internal static class CameraTests
         Check(camera.projectionMatrix.Token == 123, "Original custom projection restored.");
         Check(camera.forceIntoRenderTexture && pixel.enabled, "Pixel-perfect/render flags restored.");
         Check(!FOVManager.Instance.DebugValue, "Original FOV state restored.");
-        Check((bool)Call(typeof(WholeTileVisibilityPatch), "Prefix", null, cull), "Normal sprite visibility resumes.");
+        Check((bool)Call(typeof(WholeTileVisibilityPatch), "Prefix", null, sprite), "Normal sprite visibility resumes.");
+        sprite.enabled = false;
+        Call(typeof(WholeTileSpawnVisibilityPatch), "Postfix", null, sprite);
+        Check(!sprite.enabled, "New sprites outside overview keep native visibility.");
         WorldTileOverview.Toggle(); WorldTileOverview.Toggle();
         Near(camera.orthographicSize, 6.25f, "Repeated toggles do not replace original zoom snapshot.");
         Check(camera.GetComponents<WorldTileOverview>().Length == 1, "Repeated toggles reuse runtime component.");

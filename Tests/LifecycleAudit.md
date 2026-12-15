@@ -1,5 +1,9 @@
 # Startup-host lifecycle audit (0.25.0)
 
+Update for 0.29.0: ready construction sites now finish directly without a
+turn callback. The combat dialogue patch uses a prefix and a finalizer to
+restore the captured player. The table below describes the original audit.
+
 The BepInEx runtime log confirms that Silverpine destroys plugin startup hosts
 during bootstrap. Plugin configuration entries and Harmony hooks are static or
 held by the patch system, so destruction of the startup component must not undo

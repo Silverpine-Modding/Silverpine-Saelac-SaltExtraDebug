@@ -64,6 +64,17 @@ internal static class NpcPropertyGeometry
             .ToArray();
         var regions = new List<Region>();
         if (rectangles.Length == 0) return regions;
+        if (rectangles.Length == 1)
+        {
+            Rectangle rect = rectangles[0];
+            var topLeft = new Point(rect.Left, rect.Top);
+            regions.Add(new Region(topLeft, new List<Point[]>
+            {
+                new[] { topLeft, new Point(rect.Left, rect.Bottom),
+                    new Point(rect.Right, rect.Bottom), new Point(rect.Right, rect.Top) }
+            }));
+            return regions;
+        }
 
         // Coordinate compression avoids expanding a large plot (or a large
         // gap between properties) into one entry per world tile.

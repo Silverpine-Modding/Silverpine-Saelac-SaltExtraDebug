@@ -10,6 +10,10 @@ internal sealed class DebugMenuInputState
     private int _blockedFrame = -1;
     private int _heldAtClose;
 
+    // No mouse queries are needed in ordinary gameplay or while a menu is
+    // visible. Only a disappearing menu or a pending release needs polling.
+    internal bool NeedsMouseState => _wasVisible || _heldAtClose != 0;
+
     internal void Closed(int frame, int heldMouseButtons)
     {
         _wasVisible = false;

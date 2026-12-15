@@ -1,6 +1,6 @@
 using HarmonyLib;
 using System.Collections.Generic;
-using System.Linq;
+using System;
 using System.Reflection;
 using UnityEngine;
 
@@ -18,7 +18,6 @@ internal sealed class WorldTileOverview : MonoBehaviour
     private WorldTile _tile;
     private Vector2 _center;
     private Vector2 _size;
-    private float _nextVisibilityRefresh;
     private FOVManager _fov;
     private bool _originalFovDebug;
     private Transform _originalParent;
@@ -76,6 +75,7 @@ internal sealed class WorldTileOverview : MonoBehaviour
         tile = null;
         DungeonGenerationManager manager = DungeonGenerationManager.Instance;
         return manager != null
+            && manager.worldTiles != null
             && manager.worldTiles.TryGetValue(manager.currentPlayerWorldTilePosition, out tile)
             && tile != null;
     }
@@ -113,12 +113,11 @@ internal sealed class WorldTileOverview : MonoBehaviour
         _active = this;
         UpdateBounds(tile);
         ApplyView();
-        if (_fov != null)
+        if (_fov != null && !_originalFovDebug)
         {
             _fov.SetDebug(true);
         }
         CullInvisible.CheckAll();
-        _nextVisibilityRefresh = Time.unscaledTime + 0.5f;
     }
 
     private void UpdateBounds(WorldTile tile)
@@ -133,12 +132,18 @@ internal sealed class WorldTileOverview : MonoBehaviour
 
         // Dungeon instances can extend past the normal 100x100 turf square.
         List<Vector2Int> turfs = Turfs.GetWorldTileTurfs(tile);
-        if (turfs.Count > 0)
+        if (turfs != null && turfs.Count > 0)
         {
-            int minX = turfs.Min(p => p.x), maxX = turfs.Max(p => p.x);
-            int minY = turfs.Min(p => p.y), maxY = turfs.Max(p => p.y);
-            _center = new Vector2((minX + maxX) * 0.5f, (minY + maxY) * 0.5f);
-            _size = new Vector2(maxX - minX + 1f, maxY - minY + 1f);
+            int minX = turfs[0].x, maxX = minX, minY = turfs[0].y, maxY = minY;
+            foreach (var turf in turfs)
+            {
+                minX = Math.Min(minX, turf.x);
+                maxX = Math.Max(maxX, turf.x);
+                minY = Math.Min(minY, turf.y);
+                maxY = Math.Max(maxY, turf.y);
+            }
+            _center = new Vector2(((long)minX + maxX) * 0.5f, ((long)minY + maxY) * 0.5f);
+            _size = new Vector2((long)maxX - minX + 1f, (long)maxY - minY + 1f);
         }
     }
 
@@ -169,12 +174,6 @@ internal sealed class WorldTileOverview : MonoBehaviour
         if (_fov != null && !(bool)FovDebugField.GetValue(_fov))
         {
             _fov.SetDebug(true);
-        }
-        if (Time.unscaledTime >= _nextVisibilityRefresh)
-        {
-            // Covers newly spawned/loaded objects and native delayed cull work.
-            CullInvisible.CheckAll();
-            _nextVisibilityRefresh = Time.unscaledTime + 0.5f;
         }
     }
 
@@ -242,7 +241,7 @@ internal sealed class WorldTileOverview : MonoBehaviour
         }
         _suspendedPixelPerfect.Clear();
 
-        if (_fov != null)
+        if (_fov != null && (bool)FovDebugField.GetValue(_fov) != _originalFovDebug)
         {
             FovDebugField.SetValue(_fov, _originalFovDebug);
             if (Player.Instance != null && Camera.main != null && _fov == FOVManager.Instance)
@@ -268,18 +267,25 @@ internal sealed class WorldTileOverview : MonoBehaviour
 [HarmonyPatch(typeof(CullInvisible), "Check")]
 internal static class WholeTileVisibilityPatch
 {
-    private static bool Prefix(CullInvisible __instance)
+    private static bool Prefix(SpriteRenderer ___spriteRenderer)
     {
         if (!WorldTileOverview.IsActive)
         {
             return true;
         }
-        SpriteRenderer renderer = __instance.gameObject.GetSpriteRendererExtended();
-        if (renderer != null)
-        {
-            renderer.enabled = true;
-        }
+        if (___spriteRenderer != null && !___spriteRenderer.enabled)
+            ___spriteRenderer.enabled = true;
         return false;
+    }
+}
+
+[HarmonyPatch(typeof(CullInvisible), "Start")]
+internal static class WholeTileSpawnVisibilityPatch
+{
+    private static void Postfix(SpriteRenderer ___spriteRenderer)
+    {
+        if (WorldTileOverview.IsActive && ___spriteRenderer != null)
+            ___spriteRenderer.enabled = true;
     }
 }
 

@@ -13,7 +13,7 @@ internal static class DebugMenuSearch
     private static readonly Regex Breaks = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static string PlainText(string label) =>
-        Formatting.Replace(Breaks.Replace(label ?? "", " "), "");
+        label == null ? "" : label.IndexOf('<') < 0 ? label : Formatting.Replace(Breaks.Replace(label, " "), "");
 
     // Inputs are cached plain-text labels. Matching indices always refer to the
     // original rows, so filtering cannot accidentally invoke a different action.

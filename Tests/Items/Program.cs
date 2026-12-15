@@ -88,6 +88,7 @@ internal static class Program
         }
         var appearanceClone = new ManualAppearanceComponent("Other appearance").DeepClone();
         Check(ReadAppearance(appearanceClone) == "Other appearance", "Native generic clone preserves selected appearance.");
+        CheckAppearanceLookup(appearanceClone);
 
         var thirdParty = new ExternalProbeComponent { Value = 924 };
         Check(thirdParty.DeepClone().Value == 924, "Other loaded assemblies retain the old resolver's custom-component support.");
@@ -118,6 +119,27 @@ internal static class Program
         Check(components[1] is ManualQualityComponent quality && quality.Quality == Quality.Legendary, "Legacy rarity preserved in migrated type.");
         Check(components[2] is ItemComponent_Durability durability && durability.Durability == 37 && durability.maxDurability == 37, "Native durability data preserved.");
         Check(components[3] is ItemComponent_Enchantment enchantment && enchantment.enchantmentType == ItemComponent_Enchantment.EnchantmentType.Knowledge, "Native enchantment preserved.");
+    }
+
+    private static void CheckAppearanceLookup(ManualAppearanceComponent appearance)
+    {
+        var lookup = AccessTools.Method(typeof(ManualAppearanceComponent), "FindTemplate");
+        var templates = new List<Item> { null, new Item { name = "unrelated" } };
+        Item Find() => (Item)lookup.Invoke(appearance, new object[] { templates });
+        Check(Find() == null, "Missing appearance does not resolve an unrelated item.");
+        var original = new Item { name = "OTHER APPEARANCE" };
+        templates.Add(original);
+        Check(Find() == original && Find() == original, "Late appearance uses the live template instead of a deep clone.");
+        templates.Reverse();
+        Check(Find() == original, "Template index recovers from reordered mod packs.");
+        var replacement = new Item { name = "Other appearance" };
+        templates[0] = replacement;
+        Check(Find() == replacement, "Pack replacement does not retain stale templates or sprites.");
+        templates.Clear();
+        Check(Find() == null, "Unloaded pack clears the cached index.");
+        var getter = AccessTools.PropertyGetter(typeof(ManualAppearanceComponent), "Sprite");
+        Check(!PatchProcessor.GetOriginalInstructions(getter).Any(i => i.operand is MethodInfo method
+            && method.Name == "GetItemByName"), "Drawing a custom icon no longer deep-clones its template.");
     }
 
     private static string ReadAppearance(ManualAppearanceComponent component)

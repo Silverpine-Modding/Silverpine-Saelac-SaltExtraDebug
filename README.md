@@ -41,6 +41,15 @@ bindings) is also ignored until you leave the search field. Modding Tools remain
 optional; no separate framework update is needed. These protections do not change
 the game's input-lock counter or block the selected debug action.
 
+Some native debug actions need a specific context. For example, start an NPC
+conversation before using Update Relationship Level Total Cap. If the required
+conversation, dungeon exit, or shed seller is missing, a notification explains
+why and the list stays open. Force NPC Daily Reset is a separate action.
+
+The in-game log viewer keeps up to 1,000 entries. When it exceeds that limit,
+it keeps the newest 900 to free older messages and stack traces in batches.
+This does not change Unity or BepInEx log files.
+
 Target selection captures the clicked position before invoking the action, so
 instant deconstruction can still turn the player without reading a destroyed
 crosshair. The clicked crosshair is detached and cleaned up at frame end, allowing
@@ -81,6 +90,7 @@ Toggle Stat Changes prevents hunger and thirst from increasing and prevents
 sanity and rest from decreasing. Beneficial stat changes remain enabled.
 NoGoldDecrease prevents the player's gold total from falling regardless of
 which game method attempts the deduction, while still allowing gold gains.
+Loading a save restores that save's balance, even if it is lower.
 NoDurabilityDecrease preserves item durability, Infinite Energy prevents
 energy loss, and Block Negative Status Effects rejects harmful player effects.
 Allow NPC Talk In Combat bypasses the combat dialogue restriction. Force NPC

@@ -27,6 +27,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
     private Vector2 _lastSize;
     private Row[] _rows = Array.Empty<Row>();
     private Row[] _matches = Array.Empty<Row>();
+    private readonly List<Row> _visibleRows = new();
     private string[] _searchLabels = Array.Empty<string>();
     private DebugMenuPageLayout _layout;
     private Button _previous, _next, _close;
@@ -55,6 +56,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
         _visibility.blocksRaycasts = false;
         _pending = true;
         _drawFrame = Time.frameCount;
+        _visibleRows.Clear();
         _rows = Array.Empty<Row>();
         _matches = Array.Empty<Row>();
         _searchLabels = Array.Empty<string>();
@@ -106,6 +108,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
 
     private void RestoreNative()
     {
+        _visibleRows.Clear();
         _pending = false;
         _layout = null;
         _rows = Array.Empty<Row>();
@@ -131,6 +134,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
     {
         Image nativeBackground = transform.Find("Background")?.GetComponent<Image>();
         _panel = MakeRect("SaltExtraDebug_Window", transform);
+        _panel.anchorMin = _panel.anchorMax = _panel.pivot = new Vector2(0.5f, 0.5f);
         Image background = _panel.gameObject.AddComponent<Image>();
         if (nativeBackground != null) CopyImage(nativeBackground, background);
         else background.color = new Color(0.18f, 0.21f, 0.27f, 0.98f);
@@ -271,6 +275,7 @@ internal sealed class DebugMenuPages : MonoBehaviour
             // Old native rows use Destroy, not DestroyImmediate. Waiting one
             // frame also includes appended cheat buttons from ShowDebugOptions.
             _rows = _content.Cast<Transform>().Select(child => new Row(child as RectTransform)).ToArray();
+            _visibleRows.AddRange(_rows); // Native Draw initially shows every row.
             _searchLabels = _rows.Select(row => row.SearchText).ToArray();
             _pending = false;
             Reflow(size);
@@ -286,18 +291,25 @@ internal sealed class DebugMenuPages : MonoBehaviour
         canvasRect.GetWorldCorners(_corners);
         Vector3 lower = transform.InverseTransformPoint(_corners[0]);
         Vector3 upper = transform.InverseTransformPoint(_corners[2]);
-        _panel.anchorMin = _panel.anchorMax = _panel.pivot = new Vector2(0.5f, 0.5f);
-        _panel.localPosition = (lower + upper) * 0.5f;
-        _panel.sizeDelta = new Vector2(Mathf.Min(1440, Mathf.Abs(upper.x - lower.x) * 0.9f),
+        Vector3 position = (lower + upper) * 0.5f;
+        var size = new Vector2(Mathf.Min(1440, Mathf.Abs(upper.x - lower.x) * 0.9f),
             Mathf.Min(820, Mathf.Abs(upper.y - lower.y) * 0.86f));
+        if (_panel.localPosition != position) _panel.localPosition = position;
+        if (_panel.sizeDelta != size) _panel.sizeDelta = size;
         return _body.rect.size;
     }
 
     private void Reflow(Vector2 size)
     {
-        if (size.x < 1 || size.y < 1) return;
+        if (size.x < 1 || size.y < 1)
+        {
+            _searchDirty = true; // Retry when a minimized window returns to its old size.
+            return;
+        }
         _lastSize = size;
-        _matches = DebugMenuSearch.FindMatches(_searchLabels, _state.Query).Select(index => _rows[index]).ToArray();
+        if (_layout == null || _searchDirty)
+            _matches = _state.Query.Length == 0 ? _rows :
+                DebugMenuSearch.FindMatches(_searchLabels, _state.Query).Select(index => _rows[index]).ToArray();
         _layout = DebugMenuPageLayout.Build(size.x, size.y,
             _matches.Select(row => row.NaturalWidth).ToArray(), (i, width) => _matches[i].Measure(width));
         ShowPage(_layout.PageForItem(_state.FirstItem));
@@ -310,15 +322,20 @@ internal sealed class DebugMenuPages : MonoBehaviour
     {
         if (_layout == null) return;
         _page = Mathf.Clamp(page, 0, _layout.PageStarts.Count - 1);
-        // Hide old matches too. Only hiding the new filtered cells would leave
-        // stale buttons visible (and clickable) after the query changes.
-        foreach (Row row in _rows) row.Rect.gameObject.SetActive(false);
-        foreach (DebugMenuPageLayout.Cell cell in _layout.Cells)
+        // Work only on the outgoing and incoming pages after the first draw.
+        // Keep shared results active (including their button/focus state).
+        int start = _layout.PageStarts[_page], end = _layout.EndOfPage(_page);
+        for (int i = start; i < end; i++) _matches[i].OnPage = true;
+        foreach (Row old in _visibleRows)
+            if (!old.OnPage) old.Rect.gameObject.SetActive(false);
+        _visibleRows.Clear();
+        for (int i = start; i < end; i++)
         {
-            Row row = _matches[cell.Item];
-            bool visible = cell.Page == _page;
-            row.Rect.gameObject.SetActive(visible);
-            if (visible) row.Apply(cell);
+            Row row = _matches[i];
+            row.OnPage = false;
+            if (!row.Rect.gameObject.activeSelf) row.Rect.gameObject.SetActive(true);
+            row.Apply(_layout.Cells[i]);
+            _visibleRows.Add(row);
         }
         _state.Save(_layout.PageStarts[_page]);
         _previous.interactable = _page > 0;
@@ -335,13 +352,17 @@ internal sealed class DebugMenuPages : MonoBehaviour
     {
         internal readonly RectTransform Rect;
         internal readonly string SearchText;
+        internal bool OnPage;
+        internal readonly float NaturalWidth;
+        private readonly float _suffixWidth;
+        private float _measuredWidth = -1, _measuredHeight;
         private readonly TextMeshProUGUI _name, _suffix;
         internal Row(RectTransform rect)
         {
             Rect = rect;
             var texts = rect.GetComponentsInChildren<TextMeshProUGUI>(true);
-            _name = texts.FirstOrDefault();
-            _suffix = texts.Skip(1).FirstOrDefault();
+            _name = texts.Length > 0 ? texts[0] : null;
+            _suffix = texts.Length > 1 ? texts[1] : null;
             SearchText = DebugMenuSearch.PlainText((_name != null ? _name.text : "")
                 + " " + (_suffix != null ? _suffix.text : ""));
             foreach (TextMeshProUGUI text in texts)
@@ -353,19 +374,23 @@ internal sealed class DebugMenuPages : MonoBehaviour
                 text.raycastTarget = false;
                 text.margin = Vector4.zero;
             }
+            float nameWidth = PreferredWidth(_name);
+            _suffixWidth = HasSuffix ? PreferredWidth(_suffix) : 0;
+            NaturalWidth = 64 + nameWidth + (HasSuffix ? _suffixWidth + 14 : 0);
         }
+        private static float PreferredWidth(TextMeshProUGUI text) => text == null ? 0 :
+            text.GetPreferredValues(text.text, float.PositiveInfinity, float.PositiveInfinity).x;
         private bool HasSuffix => _suffix != null && !string.IsNullOrEmpty(_suffix.text);
-        private float NameWidth => _name != null ? _name.GetPreferredValues(_name.text, float.PositiveInfinity, float.PositiveInfinity).x : 0;
-        private float SuffixWidth => HasSuffix ? _suffix.GetPreferredValues(_suffix.text, float.PositiveInfinity, float.PositiveInfinity).x : 0;
-        internal float NaturalWidth => 64 + NameWidth + (HasSuffix ? SuffixWidth + 14 : 0);
-        private float ReservedSuffix(float width) => HasSuffix ? Mathf.Min(SuffixWidth + 4, Mathf.Max(40, (width - 64) * 0.35f)) : 0;
+        private float ReservedSuffix(float width) => HasSuffix ? Mathf.Min(_suffixWidth + 4, Mathf.Max(40, (width - 64) * 0.35f)) : 0;
         internal float Measure(float width)
         {
+            if (_measuredWidth == width) return _measuredHeight;
             float suffix = ReservedSuffix(width);
             float available = Mathf.Max(1, width - 60 - (HasSuffix ? suffix + 12 : 0));
             float nameHeight = _name != null ? _name.GetPreferredValues(_name.text, available, float.PositiveInfinity).y : 30;
             float suffixHeight = HasSuffix ? _suffix.GetPreferredValues(_suffix.text, suffix, float.PositiveInfinity).y : 0;
-            return Mathf.Max(44, Mathf.Max(nameHeight, suffixHeight) + 16);
+            _measuredWidth = width;
+            return _measuredHeight = Mathf.Max(44, Mathf.Max(nameHeight, suffixHeight) + 16);
         }
         internal void Apply(DebugMenuPageLayout.Cell cell)
         {
@@ -388,13 +413,15 @@ internal sealed class DebugMenuPages : MonoBehaviour
             if (oversized && Rect.GetComponent<Tooltip>() == null)
                 Rect.gameObject.AddComponent<Tooltip>().SetText(
                     (_name != null ? _name.text : "") + (HasSuffix ? "\n" + _suffix.text : ""));
-            foreach (TextMeshProUGUI text in new[] { _name, _suffix })
-                if (text != null)
-                {
-                    text.enableAutoSizing = oversized;
-                    text.fontSizeMin = 8;
-                    text.fontSizeMax = 26;
-                }
+            SetAutoSize(_name, oversized);
+            SetAutoSize(_suffix, oversized);
+        }
+        private static void SetAutoSize(TextMeshProUGUI text, bool oversized)
+        {
+            if (text == null) return;
+            text.enableAutoSizing = oversized;
+            text.fontSizeMin = 8;
+            text.fontSizeMax = 26;
         }
     }
 

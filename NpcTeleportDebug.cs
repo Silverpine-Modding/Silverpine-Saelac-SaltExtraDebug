@@ -29,7 +29,8 @@ internal static class NpcTeleportDebug
                 && npc.GetComponent<NPCRoutineExecutor>() != null
                 && npc.GetComponent<EntityMover>() != null)
             .Distinct()
-            .OrderBy(npc => npc.GetFinalName())
+            .Select(npc => (Npc: npc, Name: DisplayName(npc, npc.npcName.ToString())))
+            .OrderBy(entry => entry.Name)
             .ToArray();
 
         if (npcs.Length == 0)
@@ -42,12 +43,12 @@ internal static class NpcTeleportDebug
         {
             new ListUIItem_Generic("Teleport NPC To Player", null, "Wait 3 turns", null)
         };
-        foreach (NeuralNPC npc in npcs)
+        foreach (var entry in npcs)
         {
-            NeuralNPC selected = npc;
+            NeuralNPC selected = entry.Npc;
             items.Add(new ListUIItem_Generic(
-                npc.GetFinalName(),
-                ListUIItem_Generic.GameObjectToIcon(npc.gameObject),
+                entry.Name,
+                ListUIItem_Generic.GameObjectToIcon(selected.gameObject),
                 "",
                 delegate
                 {
@@ -116,11 +117,23 @@ internal static class NpcTeleportDebug
         }
 
         mover.Teleport(destination);
+        // Teleport runs tile callbacks, which can unload or replace actors.
+        if (player == null || player != Player.Instance || npc == null || mover == null
+            || !npc.gameObject.activeInHierarchy || executor == null || executor.currentRoutine == null
+            || executor.pathfindingEntity == null) yield break;
         NpcTeleportRoutine.StartWaiting(executor, destination);
         mover.StopRandomWalking();
         executor.pathfindingEntity.ClearPathAndDeclareSuccess();
         mover.TurnTowards(playerPosition);
-        Notify(npc.GetFinalName() + " teleported to you and will wait for 3 turns.");
+        Notify(DisplayName(npc, npc.npcName.ToString()) + " teleported to you and will wait for 3 turns.");
+    }
+
+    internal static string DisplayName(NeuralNPC npc, string fallback)
+    {
+        // GetFinalName dereferences the custom handler during partial loads.
+        if (npc.IsCustomNPC() && npc.GetComponent<CustomNPCHandler>() == null) return fallback;
+        string name = npc.GetFinalName();
+        return string.IsNullOrWhiteSpace(name) ? fallback : name;
     }
 
     internal static bool TryFindLanding(

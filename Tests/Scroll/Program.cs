@@ -19,6 +19,7 @@ internal static class Program
     {
         try
         {
+            checks += AuditChecks.Run();
             CheckState();
             checks += SearchChecks.Run();
             CheckNativeRouting();

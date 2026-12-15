@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Reflection;
 using SilverpineMods.CustomItemFreezeFix;
@@ -11,6 +12,7 @@ namespace SaltExtraDebug;
 internal static class CustomItemTypeResolution
 {
     private static readonly object Gate = new object();
+    private static readonly ConcurrentDictionary<string, Assembly> Resolved = new(StringComparer.Ordinal);
     private static bool _installed;
     [ThreadStatic] private static bool _resolving;
 
@@ -41,16 +43,19 @@ internal static class CustomItemTypeResolution
             // Match the old patcher's loaded-assembly lookup for other mods'
             // serializable components too. No negative cache: plugins can load
             // additional assemblies later in the session.
+            if (Resolved.TryGetValue(args.Name, out Assembly known)) return known;
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 try
                 {
                     if (assembly.GetType(args.Name, throwOnError: false) != null)
-                        return assembly;
+                        return Resolved.GetOrAdd(args.Name, assembly);
                 }
                 catch (TypeLoadException) { }
                 catch (FileNotFoundException) { }
                 catch (FileLoadException) { }
+                catch (NotSupportedException) { } // Some in-progress dynamic assemblies.
+                catch (ArgumentException) { } // Malformed or unsupported type name.
             }
             return null;
         }

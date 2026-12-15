@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace SaltExtraDebug;
 
@@ -21,11 +20,14 @@ internal sealed class DebugMenuPageLayout
     internal static DebugMenuPageLayout Build(float width, float height,
         IReadOnlyList<float> naturalWidths, Func<int, float, float> measureHeight)
     {
-        if (width <= 0 || height <= 0 || float.IsNaN(width) || float.IsNaN(height))
+        if (width <= 0 || height <= 0 || float.IsNaN(width) || float.IsNaN(height)
+            || float.IsInfinity(width) || float.IsInfinity(height))
             throw new ArgumentOutOfRangeException(nameof(width));
 
         // A long outlier can span columns; it must not make every button huge.
-        float[] sorted = naturalWidths.OrderBy(w => w).ToArray();
+        var sorted = new float[naturalWidths.Count];
+        for (int i = 0; i < sorted.Length; i++) sorted[i] = naturalWidths[i];
+        Array.Sort(sorted);
         float typical = sorted.Length == 0 ? 360f : sorted[(sorted.Length - 1) * 3 / 4];
         float desired = Math.Max(360f, Math.Min(520f, typical / 1.2f));
         int columns = Math.Max(1, Math.Min(3, (int)((width + Gap) / (desired + Gap))));
@@ -35,13 +37,14 @@ internal sealed class DebugMenuPageLayout
         float y = 0;
         while (item < naturalWidths.Count)
         {
-            var row = new List<Cell>();
+            int rowStart = item;
             int used = 0;
             float rowHeight = 0;
             while (item < naturalWidths.Count && used < columns)
             {
                 int span = naturalWidths[item] > columnWidth * 1.65f
                     ? Math.Min(columns, (int)Math.Ceiling((naturalWidths[item] + Gap) / (columnWidth + Gap))) : 1;
+                if (used + span > columns) break;
                 float cellWidth = columnWidth * span + Gap * (span - 1);
                 float measured = Math.Max(44f, measureHeight(item, cellWidth));
                 // Very long inspection values get the full width before any
@@ -53,22 +56,22 @@ internal sealed class DebugMenuPageLayout
                     measured = Math.Max(44f, measureHeight(item, cellWidth));
                 }
                 if (used + span > columns) break;
-                row.Add(new Cell { Item = item++, X = used * (columnWidth + Gap), Width = cellWidth });
+                layout.Cells.Add(new Cell { Item = item++, X = used * (columnWidth + Gap), Width = cellWidth });
                 rowHeight = Math.Max(rowHeight, Math.Min(height, measured));
                 used += span;
             }
             if (y > 0 && y + rowHeight > height + 0.01f)
             {
                 page++;
-                layout.PageStarts.Add(row[0].Item);
+                layout.PageStarts.Add(rowStart);
                 y = 0;
             }
-            foreach (Cell cell in row)
+            for (int index = rowStart; index < item; index++)
             {
+                Cell cell = layout.Cells[index];
                 cell.Page = page;
                 cell.Y = y;
                 cell.Height = rowHeight;
-                layout.Cells.Add(cell);
             }
             y += rowHeight + Gap;
         }
@@ -77,10 +80,11 @@ internal sealed class DebugMenuPageLayout
 
     internal int PageForItem(int item)
     {
-        for (int page = PageStarts.Count - 1; page > 0; page--)
-            if (PageStarts[page] <= item) return page;
-        return 0;
+        int index = PageStarts.BinarySearch(item);
+        return index >= 0 ? index : Math.Max(0, ~index - 1);
     }
+
+    internal int EndOfPage(int page) => page + 1 < PageStarts.Count ? PageStarts[page + 1] : Cells.Count;
 }
 
 internal sealed class DebugMenuPageState

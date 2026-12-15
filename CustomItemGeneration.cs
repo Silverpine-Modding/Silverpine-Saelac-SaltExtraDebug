@@ -40,26 +40,26 @@ namespace SilverpineMods.CustomItemFreezeFix
         public static void OpenPrompt()
         {
             GenericListUI.Instance.Close();
-            ManualItemWizard.Start();
+            new ManualItemWizard().Start();
         }
     }
 
-    internal static class ManualItemWizard
+    internal sealed class ManualItemWizard
     {
-        private static Item _selectedAppearanceItem;
+        private Item _selectedAppearanceItem;
+        private readonly Player _player = Player.Instance;
 
         private static Sprite ListIcon =>
             Resources.Load<Sprite>("Sprites/StatusEffect/sprite_statuseffect_interacting");
 
-        public static void Start()
+        public void Start()
         {
-            _selectedAppearanceItem = null;
             OpenTextInput(
                 "Enter the custom item's name",
                 customName => OpenCategoryPicker(customName.Trim()));
         }
 
-        private static void OpenCategoryPicker(string customName)
+        private void OpenCategoryPicker(string customName)
         {
             var entries = Enum.GetValues(typeof(ItemCategory))
                 .Cast<ItemCategory>()
@@ -78,9 +78,9 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void OpenBaseItemPicker(string customName, ItemCategory category)
+        private void OpenBaseItemPicker(string customName, ItemCategory category)
         {
-            var candidates = ItemLibrary.Items
+            var candidates = ValidTemplates()
                 .Where(item => item.itemCategory == category)
                 .GroupBy(item => item.name, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
@@ -110,18 +110,23 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void OpenAppearancePicker(
+        private static IEnumerable<Item> ValidTemplates() =>
+            ItemLibrary.Items.Where(item => item != null && !string.IsNullOrWhiteSpace(item.name));
+
+        private void OpenAppearancePicker(
             string customName,
             ItemCategory category,
             Item baseItem)
         {
-            var entries = ItemLibrary.Items
+            var entries = ValidTemplates()
                 .GroupBy(item => item.itemCategory)
+                .Select(group => new { group.Key, Count = group.Select(item => item.name)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Count() })
                 .OrderBy(group => group.Key.ToString())
                 .Select(group => new ListUIItem_Generic(
                     group.Key.ToString(),
                     ListIcon,
-                    $"{group.Select(item => item.name).Distinct().Count()} models",
+                    $"{group.Count} models",
                     () =>
                     {
                         GenericListUI.Instance.Close();
@@ -146,13 +151,13 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void OpenAppearanceItemPicker(
+        private void OpenAppearanceItemPicker(
             string customName,
             ItemCategory category,
             Item baseItem,
             ItemCategory appearanceCategory)
         {
-            var entries = ItemLibrary.Items
+            var entries = ValidTemplates()
                 .Where(item => item.itemCategory == appearanceCategory)
                 .GroupBy(item => item.name, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
@@ -189,7 +194,7 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void OpenDescriptionInput(
+        private void OpenDescriptionInput(
             string customName,
             ItemCategory category,
             Item baseItem)
@@ -203,7 +208,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                     description.Trim()));
         }
 
-        private static void OpenQualityPicker(
+        private void OpenQualityPicker(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -232,7 +237,7 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void ContinueAfterQuality(
+        private void ContinueAfterQuality(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -259,7 +264,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                 null);
         }
 
-        private static void OpenEnchantmentPicker(
+        private void OpenEnchantmentPicker(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -309,7 +314,7 @@ namespace SilverpineMods.CustomItemFreezeFix
             GenericListUI.Instance.Open();
         }
 
-        private static void ContinueAfterEnchantment(
+        private void ContinueAfterEnchantment(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -340,7 +345,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                 null);
         }
 
-        private static void OpenLetterSenderInput(
+        private void OpenLetterSenderInput(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -360,7 +365,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                     sender.Trim()));
         }
 
-        private static void OpenLetterContentInput(
+        private void OpenLetterContentInput(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -382,7 +387,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                     content.Trim()));
         }
 
-        private static void ContinueAfterLetter(
+        private void ContinueAfterLetter(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -418,7 +423,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                 null);
         }
 
-        private static void OpenFoodExpirationInput(
+        private void OpenFoodExpirationInput(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -447,7 +452,7 @@ namespace SilverpineMods.CustomItemFreezeFix
                         int.Parse(value))));
         }
 
-        private static void CreateAndAdd(
+        private void CreateAndAdd(
             string customName,
             ItemCategory category,
             Item baseItem,
@@ -527,7 +532,7 @@ namespace SilverpineMods.CustomItemFreezeFix
             }
         }
 
-        private static void OpenTextInput(string label, Action<string> onSubmitted)
+        private void OpenTextInput(string label, Action<string> onSubmitted)
         {
             TextInputUI.Instance.Open(
                 label,
@@ -535,9 +540,13 @@ namespace SilverpineMods.CustomItemFreezeFix
                 value => RunNextFrame(() => onSubmitted(value)));
         }
 
-        private static void RunNextFrame(Action action)
+        private void RunNextFrame(Action action)
         {
-            ActionQueue.Instance.DoAfterXFrames(1, action);
+            if (ActionQueue.Instance == null) return;
+            ActionQueue.Instance.DoAfterXFrames(1, () =>
+            {
+                if (_player != null && _player == Player.Instance) action();
+            });
         }
 
         private static void ShowError(string message)
@@ -570,6 +579,22 @@ namespace SilverpineMods.CustomItemFreezeFix
         }
     }
 
+    // Native component ordering puts Pickupable before ManualAppearance.
+    // Keep its placement mechanics, but honor the selected inventory icon.
+    [HarmonyPatch(typeof(ItemComponent_Pickupable), nameof(ItemComponent_Pickupable.Sprite), MethodType.Getter)]
+    internal static class PickupableAppearancePatch
+    {
+        private static bool Prefix(ItemComponent_Pickupable __instance, ref Sprite __result)
+        {
+            var appearance = __instance.item?.GetItemComponent<ManualAppearanceComponent>();
+            if (appearance == null) return true;
+            Sprite sprite = appearance.Sprite;
+            if (sprite == null) return true;
+            __result = sprite;
+            return false;
+        }
+    }
+
     // Item.Sprite gives ISpriteProvider components priority over spriteName.
     // Keeping this override as an item component makes the selected appearance
     // survive saves even when the cloned mechanics include a pickupable model.
@@ -578,17 +603,43 @@ namespace SilverpineMods.CustomItemFreezeFix
         ISpriteProvider
     {
         private string _appearanceItemName = "";
+        private int _templateIndex = -1;
+        [ThreadStatic] private static bool _readingSprite;
 
         public Sprite Sprite
         {
             get
             {
-                Item appearance = ItemLibrary.GetItemByName(
-                    _appearanceItemName,
-                    logInvalid: false);
-                return appearance?.Sprite;
+                if (_readingSprite) return null; // A modded template may itself have an appearance.
+                _readingSprite = true;
+                try
+                {
+                    Item appearance = FindTemplate(ItemLibrary.Items);
+                    // Ask the template for its current sprite: packs can swap
+                    // artwork at runtime. Never clone or mutate it just to draw.
+                    return appearance != null ? appearance.Sprite
+                        : Resources.Load<Sprite>("Sprites/Item/sprite_item_error");
+                }
+                finally { _readingSprite = false; }
             }
         }
+
+        private Item FindTemplate(List<Item> items)
+        {
+            if (_templateIndex >= 0 && _templateIndex < items.Count && Matches(items[_templateIndex]))
+                return items[_templateIndex];
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (!Matches(items[i])) continue;
+                _templateIndex = i;
+                return items[i];
+            }
+            _templateIndex = -1; // Retry on the next read if a pack loads later.
+            return null;
+        }
+
+        private bool Matches(Item template) => template != null
+            && string.Equals(template.name, _appearanceItemName, StringComparison.OrdinalIgnoreCase);
 
         public ManualAppearanceComponent()
         {
@@ -613,6 +664,7 @@ namespace SilverpineMods.CustomItemFreezeFix
             _appearanceItemName = storage.GetString(
                 "appearanceItemName",
                 _appearanceItemName);
+            _templateIndex = -1;
         }
     }
 

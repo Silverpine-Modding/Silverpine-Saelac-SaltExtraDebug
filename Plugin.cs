@@ -19,7 +19,7 @@ public class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "salt.silverpine.extradebug";
     public const string PluginName = "Salt Extra Debug";
-    public const string PluginVersion = "0.28.1";
+    public const string PluginVersion = "0.29.0";
 
     internal static BepInEx.Logging.ManualLogSource Log;
 
@@ -110,6 +110,8 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
 
     private sealed class OwnerLabel
     {
+        internal NPCName Owner;
+        internal string Fallback;
         internal TextMeshPro Text;
         internal Vector3 Anchor;
         internal int SharedOwnerIndex;
@@ -120,7 +122,8 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
     private Material _lineMaterial;
     private readonly List<OwnerLabel> _labels = new();
     private float _refreshTimer;
-    private int _lastSignature = int.MinValue;
+    private float _lastLabelHeight = -1;
+    private readonly List<(NPCName Owner, BoundsInt Bounds)> _footprints = new();
 
     internal void RefreshNow()
     {
@@ -129,14 +132,17 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (_root == null || _labels.Count == 0) return;
         Camera camera = Camera.main;
-        if (_root == null || camera == null || !camera.orthographic)
+        if (camera == null || !camera.orthographic || camera.pixelHeight <= 0)
         {
             return;
         }
 
         float height = DebugViewMath.WorldHeightForPixels(
             LabelPixelHeight, camera.orthographicSize, camera.pixelHeight);
+        if (Mathf.Approximately(_lastLabelHeight, height)) return;
+        _lastLabelHeight = height;
         foreach (OwnerLabel label in _labels)
         {
             if (label.Text == null)
@@ -151,11 +157,11 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
 
     private void Update()
     {
-        if (Player.Instance == null || gameObject != Player.Instance.gameObject
-            || Plugin.ShowNpcPropertyBoundaries == null
-            || !Plugin.ShowNpcPropertyBoundaries.Value)
+        if (Plugin.ShowNpcPropertyBoundaries?.Value != true || Player.Instance == null
+            || gameObject != Player.Instance.gameObject)
         {
-            ClearOverlay();
+            if (_root != null || _footprints.Count != 0) ClearOverlay();
+            _refreshTimer = 0;
             return;
         }
 
@@ -166,16 +172,10 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
         }
 
         _refreshTimer = RefreshInterval;
-        Plot[] plots = Plot.allPlots
-            .Where(plot => plot != null)
-            .ToArray();
-        int signature = GetPlotSignature(plots);
-
-        if (_root == null || signature != _lastSignature)
-        {
-            RebuildOverlay(plots);
-            _lastSignature = signature;
-        }
+        if (_root == null || FootprintsChanged())
+            RebuildOverlay(Plot.allPlots);
+        else
+            RefreshNames();
     }
 
     private void RebuildOverlay(IEnumerable<Plot> plots)
@@ -191,15 +191,15 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
         var ownerPlots = new Dictionary<NPCName, List<NpcPropertyGeometry.Rectangle>>();
         foreach (Plot plot in plots)
         {
-            if (plot.owners == null || plot.bounds.size.x <= 0 || plot.bounds.size.y <= 0)
+            if (plot == null || plot.owners == null || plot.bounds.size.x <= 0 || plot.bounds.size.y <= 0)
             {
                 continue;
             }
 
-            foreach (NPCName owner in plot.owners
-                .Where(owner => owner != NPCName.None)
-                .Distinct())
+            foreach (NPCName owner in plot.owners)
             {
+                if (owner == NPCName.None) continue;
+                _footprints.Add((owner, plot.bounds));
                 if (!ownerPlots.TryGetValue(owner, out var rectangles))
                 {
                     rectangles = new List<NpcPropertyGeometry.Rectangle>();
@@ -292,7 +292,9 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
         );
 
         TextMeshPro label = labelObject.GetComponent<TextMeshPro>();
-        label.text = GetOwnerDisplayName(owner);
+        string fallback = owner.ToString();
+        label.richText = false;
+        label.text = GetOwnerDisplayName(owner, fallback);
         label.fontSize = 36f;
         label.color = color;
         label.alignment = TextAlignmentOptions.TopLeft;
@@ -306,6 +308,8 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
         label.ForceMeshUpdate();
         _labels.Add(new OwnerLabel
         {
+            Owner = owner,
+            Fallback = fallback,
             Text = label,
             Anchor = labelObject.transform.position,
             SharedOwnerIndex = sharedOwnerIndex,
@@ -353,41 +357,49 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
         return color;
     }
 
-    private static string GetOwnerDisplayName(NPCName owner)
+    private static string GetOwnerDisplayName(NPCName owner, string fallback)
     {
         if (NeuralNPC.neuralNPCs.TryGetValue(owner, out NeuralNPC npc)
             && npc != null)
         {
-            return npc.GetFinalName();
+            return NpcTeleportDebug.DisplayName(npc, fallback);
         }
-
-        return owner.ToString();
+        return fallback;
     }
 
-    private static int GetPlotSignature(IEnumerable<Plot> plots)
+    // The game's plot list and owner lists have stable iteration order. Store
+    // values (not live references) to catch in-place edits without sorting,
+    // allocating arrays or trusting a potentially colliding hash each poll.
+    private bool FootprintsChanged()
     {
-        unchecked
+        int index = 0;
+        foreach (Plot plot in Plot.allPlots)
         {
-            int signature = 17;
-            foreach (Plot plot in plots.OrderBy(value => value.GetInstanceID()))
+            if (plot == null || plot.owners == null || plot.bounds.size.x <= 0 || plot.bounds.size.y <= 0)
+                continue;
+            foreach (NPCName owner in plot.owners)
             {
-                signature = signature * 31 + plot.GetInstanceID();
-                signature = signature * 31 + plot.bounds.position.GetHashCode();
-                signature = signature * 31 + plot.bounds.size.GetHashCode();
-
-                if (plot.owners == null)
-                {
-                    signature *= 31;
-                    continue;
-                }
-
-                foreach (NPCName owner in plot.owners.OrderBy(value => (int)value))
-                {
-                    signature = signature * 31 + (int)owner;
-                }
+                if (owner == NPCName.None) continue;
+                if (index >= _footprints.Count || _footprints[index].Owner != owner
+                    || !_footprints[index].Bounds.Equals(plot.bounds))
+                    return true;
+                index++;
             }
+        }
+        return index != _footprints.Count;
+    }
 
-            return signature;
+    private void RefreshNames()
+    {
+        foreach (OwnerLabel label in _labels)
+        {
+            if (label.Text == null) continue;
+            string name = GetOwnerDisplayName(label.Owner, label.Fallback);
+            if (label.Text.text == name) continue;
+            label.Text.text = name;
+            label.Text.ForceMeshUpdate();
+            label.MeshHeight = Mathf.Max(0.1f, label.Text.textBounds.size.y);
+            _lastLabelHeight = -1;
         }
     }
 
@@ -401,7 +413,8 @@ internal sealed class NpcPropertyBoundaryOverlay : MonoBehaviour
             _root = null;
         }
 
-        _lastSignature = int.MinValue;
+        _footprints.Clear();
+        _lastLabelHeight = -1;
     }
 
     private void OnDisable()
@@ -508,37 +521,22 @@ internal static class DebugSpawnPrefabDeconstructablePatch
 internal static class AllowNpcTalkInCombatPatch
 {
     [HarmonyPriority(Priority.First + 100)]
-    private static void Prefix(out bool __state)
+    private static void Prefix(out Player __state)
     {
-        __state = false;
+        __state = null;
         if (Plugin.AllowNpcTalkInCombat.Value
             && Player.Instance != null
             && Player.Instance.inCombat)
         {
-            __state = true;
-            Player.Instance.inCombat = false;
+            __state = Player.Instance;
+            __state.inCombat = false;
         }
     }
 
-    private static void Postfix(bool __state)
+    private static void Finalizer(Player __state)
     {
-        RestoreCombatState(__state);
-    }
-
-    private static Exception Finalizer(
-        Exception __exception,
-        bool __state)
-    {
-        RestoreCombatState(__state);
-        return __exception;
-    }
-
-    private static void RestoreCombatState(bool wasInCombat)
-    {
-        if (wasInCombat && Player.Instance != null)
-        {
-            Player.Instance.inCombat = true;
-        }
+        // Restore exactly the player we modified, including on exceptions.
+        if (__state != null) __state.inCombat = true;
     }
 }
 
@@ -555,7 +553,7 @@ internal static class FreeBuildDeconstructPatch
         PauseMenuManager.Instance.Close();
 
         Predicate<GameObject> canDeconstruct =
-            gameObject => gameObject.TryGetComponent<Deconstructable>(out _);
+            gameObject => gameObject != null && gameObject.TryGetComponent<Deconstructable>(out _);
 
         Targetable.StartTargetingMode(
             gameObject =>
@@ -573,10 +571,7 @@ internal static class FreeBuildDeconstructPatch
                     return;
                 }
 
-                Turfs.TryGetTurfGameObjects(
-                    target.transform.GetVector2IntPosition(),
-                    out var objects
-                );
+                var objects = Turfs.GetTurfGameObjects(target.transform.GetVector2IntPosition());
                 List<GameObject> choices = objects
                     .Where(gameObject => canDeconstruct(gameObject))
                     .ToList();
@@ -592,17 +587,14 @@ internal static class FreeBuildDeconstructPatch
                     RadialMenuUI.Instance.OpenAndDraw(
                         choices.Select(gameObject =>
                             new ListUIItem_Generic(
-                                gameObject
-                                    .GetComponent<NPCVisibleObject>()
-                                    .GetSimplified()
-                                    .ToUpperWords(),
+                                (gameObject.GetComponent<INPCVisibleObject>()?.GetSimplified()
+                                    ?? gameObject.name).ToUpperWords(),
                                 ListUIItem_Generic.GameObjectToIcon(gameObject),
                                 "",
                                 delegate
                                 {
-                                    gameObject
-                                        .GetComponent<Deconstructable>()
-                                        .Deconstruct(true);
+                                    if (gameObject != null && gameObject.TryGetComponent<Deconstructable>(out var choice))
+                                        choice.Deconstruct(true);
                                 }
                             )
                         ).ToList()
@@ -622,151 +614,88 @@ internal static class FreeBuildDeconstructPatch
     }
 }
 
+// Restrict the substitutions to the game's player-facing interaction methods.
+// No stack walks, global inventory hooks, or ambient flags for nested callbacks.
+[HarmonyPatch]
 internal static class FreeBuildHarvesting
 {
-    private static readonly HashSet<Type> HarvestingCallers = new()
+    private static IEnumerable<MethodBase> TargetMethods()
     {
-        typeof(Tree),
-        typeof(Grass),
-        typeof(ResourceNode),
-        typeof(QuarryResourceNode),
-        typeof(ResinWall)
-    };
+        foreach (Type type in new[] { typeof(Tree), typeof(Grass), typeof(ResourceNode),
+            typeof(QuarryResourceNode), typeof(ResinWall), typeof(Deconstructable) })
+            yield return AccessTools.DeclaredMethod(type, "OnInteract", new[] { typeof(GameObject) });
 
-    private static readonly HashSet<Type> InstantCallers = new()
-    {
-        typeof(Tree),
-        typeof(ResourceNode),
-        typeof(QuarryResourceNode),
-        typeof(ResinWall),
-        typeof(Deconstructable),
-        typeof(ConstructionSite)
-    };
-
-    internal static bool IsHarvestingCall()
-    {
-        return HasCaller(HarvestingCallers);
+        // The placement closure uses a fixed ten turns for sites, even if
+        // workMinutes is zero. Patch only the closure calling StartLongInteraction.
+        Type item = AccessTools.Inner(typeof(PlayerAbility_Construct), "ConstructionItem");
+        MethodInfo start = AccessTools.Method(typeof(Player), nameof(Player.StartLongInteraction));
+        foreach (Type type in item.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).Prepend(item))
+            foreach (MethodInfo method in AccessTools.GetDeclaredMethods(type))
+                if (method.Name.Contains("StartPlacementMode") && method.ReturnType == typeof(void)
+                    && method.GetParameters().Length == 2
+                    && PatchProcessor.GetOriginalInstructions(method).Any(i => i.Calls(start)))
+                    yield return method;
     }
 
-    internal static bool IsInstantInteractionCall()
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
     {
-        return HasCaller(InstantCallers);
-    }
-
-    private static bool HasCaller(HashSet<Type> allowedTypes)
-    {
-        var trace = new System.Diagnostics.StackTrace();
-        for (int i = 0; i < trace.FrameCount; i++)
+        MethodInfo single = AccessTools.Method(typeof(Inventory), nameof(Inventory.GetItemWithPredicate));
+        MethodInfo list = AccessTools.Method(typeof(Inventory), nameof(Inventory.GetItemsWithPredicate));
+        MethodInfo interaction = AccessTools.Method(typeof(Player), nameof(Player.StartLongInteraction));
+        foreach (CodeInstruction instruction in instructions)
         {
-            Type declaringType = trace.GetFrame(i)
-                ?.GetMethod()
-                ?.DeclaringType;
-
-            while (declaringType != null)
+            string replacement = instruction.Calls(single) ? nameof(FindTool)
+                : instruction.Calls(list) ? nameof(FindTools)
+                : instruction.Calls(interaction) ? nameof(Interact) : null;
+            if (replacement == null) yield return instruction;
+            else yield return new CodeInstruction(instruction)
             {
-                if (allowedTypes.Contains(declaringType))
-                {
-                    return true;
-                }
-
-                declaringType = declaringType.DeclaringType;
-            }
+                opcode = OpCodes.Call,
+                operand = AccessTools.Method(typeof(FreeBuildHarvesting), replacement)
+            };
         }
-
-        return false;
     }
 
-    internal static Item MakeVirtualTool(Item template)
+    private static Item FindTool(Inventory inventory, Predicate<Item> predicate) =>
+        inventory.GetItemWithPredicate(predicate) ?? MakeVirtualTool(inventory, predicate);
+
+    private static List<Item> FindTools(Inventory inventory, Predicate<Item> predicate)
     {
-        Item tool = ItemLibrary.GetItemByName(template.name, logInvalid: false);
+        List<Item> items = inventory.GetItemsWithPredicate(predicate);
+        if (items.Count == 0 && MakeVirtualTool(inventory, predicate) is Item tool)
+            items.Add(tool);
+        return items;
+    }
 
-        if (tool.TryGetItemComponent<ItemComponent_HarvestingTool>(
-            out var harvestingTool))
-        {
+    private static Item MakeVirtualTool(Inventory inventory, Predicate<Item> predicate)
+    {
+        if (Plugin.FreeBuildEnabled?.Value != true || Player.Instance == null
+            || Player.Instance.worldInventory == null || inventory != Player.Instance.worldInventory.inventory)
+            return null;
+
+        Item template = ItemLibrary.Items.Find(predicate);
+        if (template == null) return null;
+        // Clone the actual match, not a second name lookup (modded names can collide).
+        Item tool = template.DeepClone();
+        if (tool.TryGetItemComponent<ItemComponent_HarvestingTool>(out var harvestingTool))
             harvestingTool.Quality = Quality.Legendary;
-        }
-
-        if (tool.TryGetItemComponent<ItemComponent_Durability>(
-            out var durability))
+        if (tool.TryGetItemComponent<ItemComponent_Durability>(out var durability))
         {
             durability.maxDurability = 1000000f;
             durability.Durability = durability.maxDurability;
         }
-
         return tool;
     }
-}
 
-[HarmonyPatch(typeof(Inventory), nameof(Inventory.GetItemWithPredicate))]
-internal static class FreeBuildSingleToolPatch
-{
-    private static void Postfix(
-        Inventory __instance,
-        Predicate<Item> predicate,
-        ref Item __result)
+    private static void Interact(Player player, Action success, int turns, Action failure, Action cleanup)
     {
-        if (__result != null
-            || !Plugin.FreeBuildEnabled.Value
-            || Player.Instance == null
-            || __instance != Player.Instance.worldInventory.inventory
-            || !FreeBuildHarvesting.IsHarvestingCall())
+        if (Plugin.FreeBuildEnabled?.Value != true || player != Player.Instance)
         {
+            player.StartLongInteraction(success, turns, failure, cleanup);
             return;
         }
-
-        Item template = ItemLibrary.Items.FirstOrDefault(
-            item => predicate(item)
-        );
-        if (template != null)
-        {
-            __result = FreeBuildHarvesting.MakeVirtualTool(template);
-        }
-    }
-}
-
-[HarmonyPatch(typeof(Inventory), nameof(Inventory.GetItemsWithPredicate))]
-internal static class FreeBuildToolListPatch
-{
-    private static void Postfix(
-        Inventory __instance,
-        Predicate<Item> predicate,
-        ref List<Item> __result)
-    {
-        if (__result.Count != 0
-            || !Plugin.FreeBuildEnabled.Value
-            || Player.Instance == null
-            || __instance != Player.Instance.worldInventory.inventory
-            || !FreeBuildHarvesting.IsHarvestingCall())
-        {
-            return;
-        }
-
-        Item template = ItemLibrary.Items.FirstOrDefault(
-            item => predicate(item)
-        );
-        if (template != null)
-        {
-            __result.Add(FreeBuildHarvesting.MakeVirtualTool(template));
-        }
-    }
-}
-
-[HarmonyPatch(typeof(Player), nameof(Player.StartLongInteraction))]
-internal static class FreeBuildInstantInteractionPatch
-{
-    private static bool Prefix(
-        Action successCallback,
-        Action finallyCallback)
-    {
-        if (!Plugin.FreeBuildEnabled.Value
-            || !FreeBuildHarvesting.IsInstantInteractionCall())
-        {
-            return true;
-        }
-
-        successCallback?.Invoke();
-        finallyCallback?.Invoke();
-        return false;
+        try { success?.Invoke(); }
+        finally { cleanup?.Invoke(); }
     }
 }
 
@@ -876,6 +805,10 @@ internal static class NoGoldDecreasePatch
 
             foreach (MethodInfo method in methods)
             {
+                // Loading a save must restore its actual balance, not a previous
+                // session's larger balance if the inventory object is reused.
+                if (type == typeof(Inventory) && method.Name == nameof(Inventory.Deserialize))
+                    continue;
                 if (ContainsGoldStore(method, goldToken))
                 {
                     yield return method;
@@ -951,14 +884,11 @@ internal static class NoGoldDecreasePatch
 
     private static void SetGold(Inventory inventory, int newValue)
     {
-        bool isPlayerInventory =
-            Player.Instance != null
-            && Player.Instance.worldInventory != null
-            && Player.Instance.worldInventory.inventory == inventory;
-
         if (Plugin.NoGoldDecreaseEnabled.Value
-            && isPlayerInventory
-            && newValue < inventory.gold)
+            && newValue < inventory.gold
+            && Player.Instance != null
+            && Player.Instance.worldInventory != null
+            && Player.Instance.worldInventory.inventory == inventory)
         {
             return;
         }
@@ -1040,6 +970,13 @@ internal static class StatChangesQuietPatch
         Player.PlayerResource __instance,
         ref int change)
     {
+        // ChangeQuiet writes the backing field directly, bypassing Value.
+        if (change < 0 && Plugin.InfiniteEnergyEnabled.Value && Player.Instance != null
+            && __instance == Player.Instance.energy)
+        {
+            change = 0;
+            return;
+        }
         if (!Plugin.StatChangesLocked.Value || Player.Instance == null)
         {
             return;
@@ -1072,12 +1009,15 @@ internal static class ConstructionSiteHammerPatch
         }
 
         List<ItemNameAmountPair> requiredItems = __instance.requiredItems;
-        Inventory siteInventory = Traverse.Create(__instance)
-            .Field("inventory")
-            .GetValue<Inventory>();
+        if (requiredItems == null || string.IsNullOrEmpty(__instance.prefabName))
+        {
+            UpperNotificationUI.Instance.OneOff("This construction site has no building plan.");
+            return false;
+        }
 
         if (requiredItems.Count > 0)
         {
+            Inventory siteInventory = Traverse.Create(__instance).Field("inventory").GetValue<Inventory>();
             DialogBox.Instance.DisplayTextNoDialog(
                 "Missing materials: " +
                 string.Join(", ", requiredItems.Select(
@@ -1103,55 +1043,19 @@ internal static class ConstructionSiteHammerPatch
                         }
                     }
 
-                    foreach (ItemNameAmountPair requiredItem in requiredItems.ToArray())
-                    {
-                        if (requiredItem.amount == 0)
-                        {
-                            requiredItems.Remove(requiredItem);
-                        }
-                    }
+                    requiredItems.RemoveAll(item => item.amount == 0);
                 }),
                 new DialogOption("Leave", null)
             );
         }
         else
         {
-            MethodInfo onPostProcessTurnMethod = AccessTools.Method(
-                typeof(ConstructionSite),
-                "OnPostProcessTurn"
-            );
-            Action onPostProcessTurn =
-                (Action)Delegate.CreateDelegate(
-                    typeof(Action),
-                    __instance,
-                    onPostProcessTurnMethod
-                );
-
-            ActionQueue.Instance.OnPostProcessTurn += onPostProcessTurn;
-            AudioPlayer.Instance.PlayLoopAtPosition(
-                "sound_loop_hammering",
-                0.5f,
-                Player.Instance.transform.GetVector2IntPosition()
-            );
-            Player.Instance.StartLongInteraction(
-                delegate
-                {
-                    __instance.FinishConstruction(null);
-                },
-                __instance.workTurns,
-                null,
-                delegate
-                {
-                    AudioPlayer.Instance.StopLoop(
-                        Player.Instance.transform.GetVector2IntPosition()
-                    );
-                    ActionQueue.Instance.OnPostProcessTurn -= onPostProcessTurn;
-                }
-            );
+            // A zero-turn status still queues an interaction. Finish directly;
+            // the game handles construction, sounds and destruction here.
+            __instance.FinishConstruction(null);
         }
 
-        // The Free Build path above is the original method minus its hammer
-        // lookup and rejection. OFF returns true and runs the untouched game method.
+        // Keep existing sites' material requirements and native deposit flow.
         return false;
     }
 }
@@ -1191,9 +1095,6 @@ internal static class StartPlacementModePatch
         Traverse.Create(__instance)
             .Field("workMinutes")
             .SetValue(0);
-        Traverse.Create(__instance)
-            .Field("positionZoneName")
-            .SetValue("Soup");
     }
 
 }
@@ -1374,7 +1275,7 @@ internal static class AddCheatButtonsPatch
             delegate
             {
                 setting.Value = !setting.Value;
-                setting.ConfigFile.Save();
+                if (!setting.ConfigFile.SaveOnConfigSet) setting.ConfigFile.Save();
                 GenericListUI.Instance.Close();
                 DebugUI.Instance.ShowDebugOptions();
             });
@@ -1454,7 +1355,8 @@ internal static class AddCheatButtonsPatch
             item => item != null,
             delegate(Item selectedItem)
             {
-                if (selectedItem == null)
+                if (selectedItem == null || Player.Instance == null || Player.Instance.worldInventory == null
+                    || inventory != Player.Instance.worldInventory.inventory || !inventory.ContainsItem(selectedItem))
                 {
                     return;
                 }
